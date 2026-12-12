@@ -1,7 +1,7 @@
 // 主题管家 · SillyTavern 前端扩展
 // 只管酒馆「用户设置 → UI 主题」：收藏、分类、筛选、搜索、多选批量删除/收藏/移到分类、点一下套用。
 const MODULE = 'themeManager';
-const VERSION = '1.3.0';
+const VERSION = '1.4.0';
 const NAME = '主题管家';
 
 /* ---------------- 基础 ---------------- */
@@ -29,6 +29,10 @@ const ICON = {
     search: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4-4"/></svg>',
     back: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg>',
     up: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M6 11l6-6 6 6"/></svg>',
+    gear: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>',
+    sort: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M8 20V4M4 8l4-4 4 4M16 4v16M12 16l4 4 4-4"/></svg>',
+    checkSq: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="3.5" width="17" height="17" rx="4.5"/><path d="M8.3 12.2l2.6 2.6 4.8-5.3"/></svg>',
+    close: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></svg>',
     x: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>',
 };
 
@@ -110,6 +114,9 @@ const ui = {
 };
 const mounts = new Set();
 
+const sortMode = () => (S().sort === 'name' ? 'name' : 'fav');
+const collator = (() => { try { return new Intl.Collator(['zh-Hans-CN', 'en'], { numeric: true, sensitivity: 'base' }); } catch (e) { return null; } })();
+const byName = (a, b) => (collator ? collator.compare(a, b) : a.localeCompare(b));
 function visibleNames() {
     const s = S();
     let list = themeNames();
@@ -121,7 +128,8 @@ function visibleNames() {
     }
     const q = ui.q.trim().toLowerCase();
     if (q) list = list.filter(n => n.toLowerCase().includes(q));
-    // 收藏置顶，其余保持酒馆原顺序
+    // 排序：收藏优先（默认，其余保持酒馆原顺序）/ 名称 A–Z
+    if (sortMode() === 'name') return list.slice().sort(byName);
     return list.map((n, i) => ({ n, i })).sort((a, b) => (isFav(b.n) - isFav(a.n)) || (a.i - b.i)).map(x => x.n);
 }
 
@@ -142,11 +150,12 @@ function rowHtml(n, cur) {
     const s = S();
     const on = ui.sel.has(n);
     const tags = catsOf(n).map(id => s.cats.find(c => c.id === id)?.name).filter(Boolean);
-    return `<div class="tm-row ${n === cur ? 'cur' : ''} ${ui.selectMode && on ? 'picked' : ''}" data-act="row" data-name="${esc(n)}">
+    const meta = (n === cur ? '<em class="tm-cur">当前</em>' : '') + (tags.length ? tags.map(t => `<span>${esc(t)}</span>`).join('') : '<span class="tm-none">未分类</span>');
+    return `<div class="tm-row ${n === cur ? 'cur' : ''} ${ui.selectMode ? 'sel' : ''} ${ui.selectMode && on ? 'picked' : ''}" data-act="row" data-name="${esc(n)}">
       ${ui.selectMode ? '<span class="tm-ck"></span>' : ''}
       <span class="tm-main">
         <b>${esc(n)}</b>
-        ${tags.length || n === cur ? `<span class="tm-tags">${n === cur ? '<em class="tm-cur">当前</em>' : ''}${tags.map(t => `<span>${esc(t)}</span>`).join('')}</span>` : ''}
+        <span class="tm-meta">${meta}</span>
       </span>
       <button type="button" class="tm-fav ${isFav(n) ? 'on' : ''}" data-act="fav" data-name="${esc(n)}" title="收藏" aria-label="收藏">${isFav(n) ? ICON.starOn : ICON.star}</button>
     </div>`;
@@ -172,9 +181,9 @@ function barHtml() {
           <div class="tm-bar-h"><span>已选 <b>${picked.length}</b> 个</span>
             <button type="button" class="tm-link" data-act="all">${allOn ? '全不选' : '全选'}</button></div>
           <div class="tm-bar-b">
-            <button type="button" class="tm-btn" data-act="bfav" ${picked.length ? '' : 'disabled'}>${allFav ? '取消收藏' : '收藏'}</button>
-            <button type="button" class="tm-btn" data-act="bmove" ${picked.length ? '' : 'disabled'}>移到分类</button>
-            <button type="button" class="tm-btn danger" data-act="bdel" ${picked.length ? '' : 'disabled'}>删除</button>
+            <button type="button" class="tm-btn" data-act="bfav" ${picked.length ? '' : 'disabled'}>${allFav ? ICON.star : ICON.starOn}<span>${allFav ? '取消收藏' : '收藏'}</span></button>
+            <button type="button" class="tm-btn" data-act="bmove" ${picked.length ? '' : 'disabled'}><span>移到分类</span></button>
+            <button type="button" class="tm-btn danger" data-act="bdel" ${picked.length ? '' : 'disabled'}><span>删除</span></button>
           </div></div>`;
     }
     return bar;
@@ -184,11 +193,11 @@ function catsView() {
     const s = S();
     const all = themeNames();
     return `<div class="tm-sub">
-      <div class="tm-sub-h"><b>管理分类</b><button type="button" class="tm-btn sm" data-act="back">完成</button></div>
-      <div class="tm-add"><input type="text" class="tm-input" data-role="newcat" placeholder="新分类名，比如 现代、古风" maxlength="30"><button type="button" class="tm-btn pri" data-act="addcat">添加</button></div>
+      <div class="tm-sub-h"><span class="tm-main"><b>管理分类</b><small>${s.cats.length} 个分类</small></span><button type="button" class="tm-btn dark" data-act="back">完成</button></div>
+      <div class="tm-add"><input type="text" class="tm-input" data-role="newcat" placeholder="新分类名，比如 现代、古风" maxlength="30"><button type="button" class="tm-btn dark" data-act="addcat">添加</button></div>
       <div class="tm-cats">${s.cats.map((c, i) => `<div class="tm-cat">
-          <span class="tm-main"><b>${esc(c.name)}</b><small>${all.filter(n => catsOf(n).includes(c.id)).length} 个主题</small></span>
-          <button type="button" class="tm-mini" data-act="up" data-id="${c.id}" ${i ? '' : 'disabled'} aria-label="上移">${ICON.up}</button>
+          <span class="tm-main"><b>${esc(c.name)}</b><span class="tm-meta"><span>${all.filter(n => catsOf(n).includes(c.id)).length} 个主题</span></span></span>
+          <button type="button" class="tm-mini ico" data-act="up" data-id="${c.id}" ${i ? '' : 'disabled'} aria-label="上移" title="上移">${ICON.up}</button>
           <button type="button" class="tm-mini" data-act="rename" data-id="${c.id}">改名</button>
           <button type="button" class="tm-mini danger" data-act="delcat" data-id="${c.id}">删除</button>
         </div>`).join('') || '<div class="tm-empty">还没有分类，在上面输入名字添加</div>'}</div>
@@ -198,26 +207,30 @@ function catsView() {
 
 function moveView() {
     const s = S();
+    const all = themeNames();
     return `<div class="tm-sub">
-      <div class="tm-sub-h"><b>把 ${ui.sel.size} 个主题移到…</b><button type="button" class="tm-btn sm" data-act="back">取消</button></div>
+      <div class="tm-sub-h"><span class="tm-main"><b>移到分类</b><small>已选 ${ui.sel.size} 个主题</small></span><button type="button" class="tm-btn" data-act="back">取消</button></div>
       <div class="tm-opt ${ui.keep ? 'on' : ''}" data-act="keep"><span class="tm-ck"></span><span>保留原来的分类（同时属于多个分类）</span></div>
-      <div class="tm-cats">${s.cats.map(c => `<button type="button" class="tm-pickcat" data-act="moveto" data-id="${c.id}">${esc(c.name)}</button>`).join('')}
-        <button type="button" class="tm-pickcat ghost" data-act="moveto" data-id="">移出所有分类（未分类）</button></div>
-      <div class="tm-add"><input type="text" class="tm-input" data-role="newcat" placeholder="或新建分类并移入" maxlength="30"><button type="button" class="tm-btn pri" data-act="addmove">新建并移入</button></div>
+      <div class="tm-cats">${s.cats.map(c => `<button type="button" class="tm-pickcat" data-act="moveto" data-id="${c.id}"><span class="tm-main"><b>${esc(c.name)}</b><span class="tm-meta"><span>${all.filter(n => catsOf(n).includes(c.id)).length} 个主题</span></span></span></button>`).join('')}
+        <button type="button" class="tm-pickcat ghost" data-act="moveto" data-id=""><span class="tm-main"><b>移出所有分类</b><span class="tm-meta"><span>回到「未分类」</span></span></span></button></div>
+      <div class="tm-add"><input type="text" class="tm-input" data-role="newcat" placeholder="或新建分类并移入" maxlength="30"><button type="button" class="tm-btn dark" data-act="addmove">新建并移入</button></div>
     </div>`;
 }
 
 function render(root) {
-    const cur = currentTheme();
+    const s = S();
     const total = themeNames().length;
-    const sub = ui.view === 'cats' ? '管理分类' : ui.view === 'move' ? '移到分类' : `当前：${esc(cur || '无')}`;
     root.querySelector('.tm-head').innerHTML = `
-      <button type="button" class="tm-icon" data-act="close" title="返回" aria-label="返回">${ICON.back}</button>
-      <span class="tm-main"><b>${NAME}<i class="tm-count">${total}</i></b><small>${sub}</small></span>
-      <button type="button" class="tm-btn sm ${ui.view === 'cats' ? 'on' : ''}" data-act="cats">分类</button>
-      <button type="button" class="tm-btn sm ${ui.selectMode ? 'on' : ''}" data-act="select">${ui.selectMode ? '完成' : '多选'}</button>`;
+      <span class="tm-logo" aria-hidden="true">${ICON.palette}</span>
+      <span class="tm-main"><b>${NAME}</b><small>${total} 个主题 · ${s.cats.length} 个分类</small></span>
+      <button type="button" class="tm-round ${ui.view === 'cats' ? 'on' : ''}" data-act="cats" title="管理分类" aria-label="管理分类">${ICON.gear}</button>
+      <button type="button" class="tm-round" data-act="close" title="关闭" aria-label="关闭">${ICON.close}</button>`;
     const listMode = ui.view === 'list';
     root.querySelector('.tm-tools').style.display = listMode ? '' : 'none';
+    const byNameOn = sortMode() === 'name';
+    root.querySelector('.tm-sbtns').innerHTML = `
+      <button type="button" class="tm-sq ${byNameOn ? 'az' : ''}" data-act="sort" title="${byNameOn ? '当前：名称 A–Z（点一下改为收藏优先）' : '当前：收藏优先（点一下改为名称 A–Z）'}" aria-label="排序">${ICON.sort}${byNameOn ? '<i class="tm-badge">A</i>' : ''}</button>
+      <button type="button" class="tm-sq ${ui.selectMode ? 'on' : ''}" data-act="select" title="${ui.selectMode ? '退出多选' : '多选'}" aria-label="多选" aria-pressed="${ui.selectMode}">${ICON.checkSq}</button>`;
     root.querySelector('.tm-tabs').innerHTML = tabsHtml();
     const inp = root.querySelector('.tm-search input');
     if (inp.value !== ui.q && document.activeElement !== inp) inp.value = ui.q;
@@ -236,19 +249,25 @@ function render(root) {
 }
 function renderAll() { for (const r of mounts) { if (r.isConnected) render(r); else mounts.delete(r); } }
 
-// 全屏页面：顶栏（返回 · 标题 · 分类/多选）→ 搜索+分类标签（固定）→ 列表（内部滚动）→ 多选操作条（固定在底部）
+// 底部大弹层：顶部留一条缝看得到聊天，暗色遮罩；小横条 → 标题行（图标 · 标题 · 分类/关闭）→ 搜索+排序+多选 → 分类标签 → 卡片列表（内部滚动）→ 多选操作条
 function makeRoot() {
     const root = el(`<div class="tm-root tm-page" role="dialog" aria-modal="true" aria-label="${NAME}">
-      <div class="tm-top"><div class="tm-head tm-inner"></div></div>
-      <div class="tm-tools"><div class="tm-inner">
-        <label class="tm-search">${ICON.search}<input type="search" placeholder="搜索主题名" autocomplete="off" enterkeyhint="search"><button type="button" class="tm-clear" data-act="clearq" aria-label="清空">${ICON.x}</button></label>
-        <div class="tm-tabs"></div>
-      </div></div>
-      <div class="tm-body"><div class="tm-inner"></div></div>
-      <div class="tm-foot" hidden><div class="tm-inner"></div></div>
+      <div class="tm-sheet">
+        <div class="tm-grab" aria-hidden="true"><span></span></div>
+        <div class="tm-top"><div class="tm-head tm-inner"></div></div>
+        <div class="tm-tools"><div class="tm-inner">
+          <div class="tm-srow">
+            <label class="tm-search">${ICON.search}<input type="search" placeholder="搜索主题名" autocomplete="off" enterkeyhint="search"><button type="button" class="tm-clear" data-act="clearq" aria-label="清空">${ICON.x}</button></label>
+            <span class="tm-sbtns"></span>
+          </div>
+          <div class="tm-tabs"></div>
+        </div></div>
+        <div class="tm-body"><div class="tm-inner"></div></div>
+        <div class="tm-foot" hidden><div class="tm-inner"></div></div>
+      </div>
     </div>`);
     root.querySelector('.tm-search input').addEventListener('input', e => { ui.q = e.target.value; renderAll(); });
-    root.addEventListener('click', e => onClick(e, root));
+    root.addEventListener('click', e => { if (e.target === root) { closeManager(); return; } onClick(e, root); });
     root.addEventListener('keydown', e => {
         if (e.key === 'Enter' && e.target.matches('[data-role="newcat"]')) {
             e.preventDefault();
@@ -256,9 +275,36 @@ function makeRoot() {
         }
         if (e.key === 'Enter' && e.target.matches('.tm-search input')) e.target.blur();
     });
+    bindDrag(root);
     mounts.add(root);
     render(root);
     return root;
+}
+
+// 按住顶部小横条 / 标题行往下拖：超过一段距离就关闭，否则弹回
+function bindDrag(root) {
+    const sheet = root.querySelector('.tm-sheet');
+    let y0 = null, dy = 0, pid = null;
+    const zone = e => e.target.closest('.tm-grab') || (e.target.closest('.tm-top') && !e.target.closest('button'));
+    sheet.addEventListener('pointerdown', e => {
+        if (!zone(e) || (e.pointerType === 'mouse' && e.button !== 0)) return;
+        y0 = e.clientY; dy = 0; pid = e.pointerId;
+        sheet.style.transition = 'none';
+    });
+    sheet.addEventListener('pointermove', e => {
+        if (y0 === null || e.pointerId !== pid) return;
+        dy = Math.max(0, e.clientY - y0);
+        sheet.style.transform = dy ? `translateY(${dy}px)` : '';
+    });
+    const end = () => {
+        if (y0 === null) return;
+        y0 = null; sheet.style.transition = '';
+        if (dy > 110) closeManager();
+        else sheet.style.transform = '';
+        dy = 0;
+    };
+    sheet.addEventListener('pointerup', end);
+    sheet.addEventListener('pointercancel', end);
 }
 
 /* ---------------- 交互 ---------------- */
@@ -296,6 +342,12 @@ async function onClick(e, root) {
         case 'close': closeManager(); return;
         case 'tab': ui.tab = t.dataset.id; root.querySelector('.tm-body').scrollTop = 0; ui.listScroll = 0; break;
         case 'clearq': e.preventDefault(); ui.q = ''; root.querySelector('.tm-search input').value = ''; break;
+        case 'sort': {
+            s.sort = sortMode() === 'name' ? 'fav' : 'name'; save();
+            toast(s.sort === 'name' ? '按名称 A–Z 排序' : '收藏优先排序');
+            root.querySelector('.tm-body').scrollTop = 0; ui.listScroll = 0;
+            break;
+        }
         case 'select': ui.selectMode = !ui.selectMode; ui.sel.clear(); ui.view = 'list'; break;
         case 'cats': ui.view = ui.view === 'cats' ? 'list' : 'cats'; break;
         case 'back': ui.view = 'list'; break;
@@ -409,6 +461,7 @@ function openManager() {
     page = makeRoot();
     document.body.appendChild(page);
     document.documentElement.classList.add('tm-lock');
+    void page.offsetHeight; // 先落地初始位置，再加 .in 才会有上滑动画
     requestAnimationFrame(() => page?.classList.add('in'));
     // 手机返回手势 / 安卓返回键 → 关闭管家，而不是离开酒馆
     try { history.pushState({ ...(history.state || {}), tmPage: true }, ''); pushedState = true; } catch (e) { pushedState = false; }
@@ -418,7 +471,11 @@ function closeManager(fromPop = false) {
     if (!page) return;
     const p = page; page = null;
     mounts.delete(p);
-    p.remove();
+    // 下滑收起后再移除
+    p.classList.remove('in'); p.classList.add('out');
+    const sh = p.querySelector('.tm-sheet'); if (sh) { sh.style.transition = ''; sh.style.transform = ''; }
+    const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    setTimeout(() => p.remove(), reduce ? 0 : 220);
     document.documentElement.classList.remove('tm-lock');
     ui.selectMode = false; ui.sel.clear(); ui.view = 'list';
     if (pushedState) {
