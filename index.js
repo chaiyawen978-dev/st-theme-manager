@@ -1,7 +1,7 @@
 // 主题管家 · SillyTavern 前端扩展
 // 只管酒馆「用户设置 → UI 主题」：收藏、分类、筛选、搜索、多选批量删除/收藏/移到分类、点一下套用。
 const MODULE = 'themeManager';
-const VERSION = '1.2.0';
+const VERSION = '1.3.0';
 const NAME = '主题管家';
 
 /* ---------------- 基础 ---------------- */
@@ -24,10 +24,11 @@ function toast(msg, kind = 'info') {
 const uid = () => 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 const ICON = {
     palette: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a9 9 0 1 0 0 18c1.1 0 1.8-.8 1.8-1.7 0-.5-.2-.9-.5-1.2-.3-.3-.5-.7-.5-1.2 0-.9.8-1.7 1.7-1.7H16a5 5 0 0 0 5-5c0-4-4-7.2-9-7.2z"/><circle cx="7.5" cy="11" r="1"/><circle cx="10.5" cy="7" r="1"/><circle cx="15" cy="7.5" r="1"/></svg>',
-    star: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8L3.5 9.7l5.9-.9z"/></svg>',
-    starOn: '<svg viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8L3.5 9.7l5.9-.9z"/></svg>',
+    star: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8L3.5 9.7l5.9-.9z"/></svg>',
+    starOn: '<svg viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8L3.5 9.7l5.9-.9z"/></svg>',
     search: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4-4"/></svg>',
     back: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg>',
+    up: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M6 11l6-6 6 6"/></svg>',
     x: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>',
 };
 
@@ -130,11 +131,11 @@ function tabsHtml() {
     const all = themeNames();
     const tabs = [
         ['all', '全部', all.length],
-        ['fav', '★ 收藏', all.filter(isFav).length],
+        ['fav', '收藏', all.filter(isFav).length],
         ...s.cats.map(c => [c.id, c.name, all.filter(n => catsOf(n).includes(c.id)).length]),
         ['none', '未分类', all.filter(n => !catsOf(n).length).length],
     ];
-    return tabs.map(([id, label, n]) => `<button type="button" class="tm-tab ${ui.tab === id ? 'on' : ''}" data-act="tab" data-id="${esc(id)}">${esc(label)}<i>${n}</i></button>`).join('');
+    return tabs.map(([id, label, n]) => `<button type="button" class="tm-tab ${ui.tab === id ? 'on' : ''}" data-act="tab" data-id="${esc(id)}">${id === 'fav' ? `<span class="tm-tab-star">${ICON.starOn}</span>` : ''}${esc(label)}<i>${n}</i></button>`).join('');
 }
 
 function rowHtml(n, cur) {
@@ -184,10 +185,10 @@ function catsView() {
     const all = themeNames();
     return `<div class="tm-sub">
       <div class="tm-sub-h"><b>管理分类</b><button type="button" class="tm-btn sm" data-act="back">完成</button></div>
-      <div class="tm-add"><input type="text" class="tm-input" data-role="newcat" placeholder="新分类名，比如 现代、古风" maxlength="30"><button type="button" class="tm-btn dark" data-act="addcat">添加</button></div>
+      <div class="tm-add"><input type="text" class="tm-input" data-role="newcat" placeholder="新分类名，比如 现代、古风" maxlength="30"><button type="button" class="tm-btn pri" data-act="addcat">添加</button></div>
       <div class="tm-cats">${s.cats.map((c, i) => `<div class="tm-cat">
           <span class="tm-main"><b>${esc(c.name)}</b><small>${all.filter(n => catsOf(n).includes(c.id)).length} 个主题</small></span>
-          <button type="button" class="tm-mini" data-act="up" data-id="${c.id}" ${i ? '' : 'disabled'} aria-label="上移">↑</button>
+          <button type="button" class="tm-mini" data-act="up" data-id="${c.id}" ${i ? '' : 'disabled'} aria-label="上移">${ICON.up}</button>
           <button type="button" class="tm-mini" data-act="rename" data-id="${c.id}">改名</button>
           <button type="button" class="tm-mini danger" data-act="delcat" data-id="${c.id}">删除</button>
         </div>`).join('') || '<div class="tm-empty">还没有分类，在上面输入名字添加</div>'}</div>
@@ -202,7 +203,7 @@ function moveView() {
       <div class="tm-opt ${ui.keep ? 'on' : ''}" data-act="keep"><span class="tm-ck"></span><span>保留原来的分类（同时属于多个分类）</span></div>
       <div class="tm-cats">${s.cats.map(c => `<button type="button" class="tm-pickcat" data-act="moveto" data-id="${c.id}">${esc(c.name)}</button>`).join('')}
         <button type="button" class="tm-pickcat ghost" data-act="moveto" data-id="">移出所有分类（未分类）</button></div>
-      <div class="tm-add"><input type="text" class="tm-input" data-role="newcat" placeholder="或新建分类并移入" maxlength="30"><button type="button" class="tm-btn dark" data-act="addmove">新建并移入</button></div>
+      <div class="tm-add"><input type="text" class="tm-input" data-role="newcat" placeholder="或新建分类并移入" maxlength="30"><button type="button" class="tm-btn pri" data-act="addmove">新建并移入</button></div>
     </div>`;
 }
 
@@ -213,8 +214,8 @@ function render(root) {
     root.querySelector('.tm-head').innerHTML = `
       <button type="button" class="tm-icon" data-act="close" title="返回" aria-label="返回">${ICON.back}</button>
       <span class="tm-main"><b>${NAME}<i class="tm-count">${total}</i></b><small>${sub}</small></span>
-      <button type="button" class="tm-btn sm ${ui.view === 'cats' ? 'dark' : ''}" data-act="cats">分类</button>
-      <button type="button" class="tm-btn sm ${ui.selectMode ? 'dark' : ''}" data-act="select">${ui.selectMode ? '完成' : '多选'}</button>`;
+      <button type="button" class="tm-btn sm ${ui.view === 'cats' ? 'on' : ''}" data-act="cats">分类</button>
+      <button type="button" class="tm-btn sm ${ui.selectMode ? 'on' : ''}" data-act="select">${ui.selectMode ? '完成' : '多选'}</button>`;
     const listMode = ui.view === 'list';
     root.querySelector('.tm-tools').style.display = listMode ? '' : 'none';
     root.querySelector('.tm-tabs').innerHTML = tabsHtml();
