@@ -1,7 +1,7 @@
 // 主题管家 · SillyTavern 前端扩展
 // 只管酒馆「用户设置 → UI 主题」：收藏、分类、筛选、搜索、多选批量删除/收藏/移到分类、点一下套用。
 const MODULE = 'themeManager';
-const VERSION = '1.0.0';
+const VERSION = '1.1.0';
 const NAME = '主题管家';
 
 /* ---------------- 基础 ---------------- */
@@ -27,6 +27,7 @@ const ICON = {
     star: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8L3.5 9.7l5.9-.9z"/></svg>',
     starOn: '<svg viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8L3.5 9.7l5.9-.9z"/></svg>',
     search: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4-4"/></svg>',
+    back: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg>',
     x: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>',
 };
 
@@ -104,6 +105,7 @@ const ui = {
     sel: new Set(),
     view: 'list',      // list | cats | move
     keep: false,       // 移到分类时保留原分类
+    listScroll: 0,     // 从分类/移动页面回来时恢复列表滚动位置
 };
 const mounts = new Set();
 
@@ -155,8 +157,13 @@ function listView() {
     const total = themeNames().length;
     if (!total) return '<div class="tm-empty">主题列表还没加载出来，稍等一下</div>';
     const rows = names.map(n => rowHtml(n, cur)).join('') || `<div class="tm-empty">${ui.q ? '没有名字对得上的主题' : '这里还没有主题'}</div>`;
+    return `<div class="tm-list">${rows}</div>`;
+}
+
+function barHtml() {
+    const names = visibleNames();
     let bar = '';
-    if (ui.selectMode) {
+    if (ui.selectMode && ui.view === 'list') {
         const picked = [...ui.sel];
         const allFav = picked.length && picked.every(isFav);
         const allOn = names.length && names.every(n => ui.sel.has(n));
@@ -169,7 +176,7 @@ function listView() {
             <button type="button" class="tm-btn danger" data-act="bdel" ${picked.length ? '' : 'disabled'}>删除</button>
           </div></div>`;
     }
-    return `<div class="tm-list">${rows}</div>${bar}`;
+    return bar;
 }
 
 function catsView() {
@@ -202,27 +209,42 @@ function moveView() {
 function render(root) {
     const cur = currentTheme();
     const total = themeNames().length;
+    const sub = ui.view === 'cats' ? '管理分类' : ui.view === 'move' ? '移到分类' : `当前：${esc(cur || '无')}`;
     root.querySelector('.tm-head').innerHTML = `
-      <span class="tm-logo">${ICON.palette}</span>
-      <span class="tm-main"><b>${NAME}</b><small>${total} 个主题 · 当前：${esc(cur || '无')}</small></span>
+      <button type="button" class="tm-icon" data-act="close" title="返回" aria-label="返回">${ICON.back}</button>
+      <span class="tm-main"><b>${NAME}<i class="tm-count">${total}</i></b><small>${sub}</small></span>
       <button type="button" class="tm-btn sm ${ui.view === 'cats' ? 'dark' : ''}" data-act="cats">分类</button>
       <button type="button" class="tm-btn sm ${ui.selectMode ? 'dark' : ''}" data-act="select">${ui.selectMode ? '完成' : '多选'}</button>`;
+    const listMode = ui.view === 'list';
+    root.querySelector('.tm-tools').style.display = listMode ? '' : 'none';
     root.querySelector('.tm-tabs').innerHTML = tabsHtml();
-    root.querySelector('.tm-tabs').style.display = ui.view === 'list' ? '' : 'none';
-    root.querySelector('.tm-search').style.display = ui.view === 'list' ? '' : 'none';
     const inp = root.querySelector('.tm-search input');
     if (inp.value !== ui.q && document.activeElement !== inp) inp.value = ui.q;
     root.querySelector('.tm-search .tm-clear').style.visibility = ui.q ? 'visible' : 'hidden';
-    root.querySelector('.tm-body').innerHTML = ui.view === 'cats' ? catsView() : ui.view === 'move' ? moveView() : listView();
+    const body = root.querySelector('.tm-body');
+    const view = ui.view === 'cats' ? 'cats' : ui.view === 'move' ? 'move' : 'list';
+    const prev = body.dataset.view;
+    if (prev === 'list' && view !== 'list') ui.listScroll = body.scrollTop;
+    body.querySelector('.tm-inner').innerHTML = view === 'cats' ? catsView() : view === 'move' ? moveView() : listView();
+    if (prev !== view) { body.dataset.view = view; body.scrollTop = view === 'list' && prev ? (ui.listScroll || 0) : 0; }
+    const foot = root.querySelector('.tm-foot');
+    const bar = barHtml();
+    foot.querySelector('.tm-inner').innerHTML = bar;
+    foot.hidden = !bar;
+    root.classList.toggle('has-foot', !!bar);
 }
 function renderAll() { for (const r of mounts) { if (r.isConnected) render(r); else mounts.delete(r); } }
 
+// 全屏页面：顶栏（返回 · 标题 · 分类/多选）→ 搜索+分类标签（固定）→ 列表（内部滚动）→ 多选操作条（固定在底部）
 function makeRoot() {
-    const root = el(`<div class="tm-root">
-      <div class="tm-head"></div>
-      <label class="tm-search">${ICON.search}<input type="search" placeholder="搜索主题名" autocomplete="off"><button type="button" class="tm-clear" data-act="clearq" aria-label="清空">${ICON.x}</button></label>
-      <div class="tm-tabs"></div>
-      <div class="tm-body"></div>
+    const root = el(`<div class="tm-root tm-page" role="dialog" aria-modal="true" aria-label="${NAME}">
+      <div class="tm-top"><div class="tm-head tm-inner"></div></div>
+      <div class="tm-tools"><div class="tm-inner">
+        <label class="tm-search">${ICON.search}<input type="search" placeholder="搜索主题名" autocomplete="off" enterkeyhint="search"><button type="button" class="tm-clear" data-act="clearq" aria-label="清空">${ICON.x}</button></label>
+        <div class="tm-tabs"></div>
+      </div></div>
+      <div class="tm-body"><div class="tm-inner"></div></div>
+      <div class="tm-foot" hidden><div class="tm-inner"></div></div>
     </div>`);
     root.querySelector('.tm-search input').addEventListener('input', e => { ui.q = e.target.value; renderAll(); });
     root.addEventListener('click', e => onClick(e, root));
@@ -231,6 +253,7 @@ function makeRoot() {
             e.preventDefault();
             root.querySelector(ui.view === 'move' ? '[data-act="addmove"]' : '[data-act="addcat"]')?.click();
         }
+        if (e.key === 'Enter' && e.target.matches('.tm-search input')) e.target.blur();
     });
     mounts.add(root);
     render(root);
@@ -269,7 +292,8 @@ async function onClick(e, root) {
     const name = t.dataset.name;
     const s = S();
     switch (act) {
-        case 'tab': ui.tab = t.dataset.id; break;
+        case 'close': closeManager(); return;
+        case 'tab': ui.tab = t.dataset.id; root.querySelector('.tm-body').scrollTop = 0; ui.listScroll = 0; break;
         case 'clearq': e.preventDefault(); ui.q = ''; root.querySelector('.tm-search input').value = ''; break;
         case 'select': ui.selectMode = !ui.selectMode; ui.sel.clear(); ui.view = 'list'; break;
         case 'cats': ui.view = ui.view === 'cats' ? 'list' : 'cats'; break;
@@ -373,6 +397,45 @@ async function batchDelete() {
     renderAll();
 }
 
+/* ---------------- 全屏打开 / 关闭 ---------------- */
+let page = null;
+let pushedState = false;
+const popupOpen = () => !!document.querySelector('dialog[open]');
+
+function openManager() {
+    if (page && page.isConnected) return;
+    ui.view = 'list'; ui.selectMode = false; ui.sel.clear();
+    page = makeRoot();
+    document.body.appendChild(page);
+    document.documentElement.classList.add('tm-lock');
+    requestAnimationFrame(() => page?.classList.add('in'));
+    // 手机返回手势 / 安卓返回键 → 关闭管家，而不是离开酒馆
+    try { history.pushState({ ...(history.state || {}), tmPage: true }, ''); pushedState = true; } catch (e) { pushedState = false; }
+    page.querySelector('[data-act="close"]')?.focus({ preventScroll: true });
+}
+function closeManager(fromPop = false) {
+    if (!page) return;
+    const p = page; page = null;
+    mounts.delete(p);
+    p.remove();
+    document.documentElement.classList.remove('tm-lock');
+    ui.selectMode = false; ui.sel.clear(); ui.view = 'list';
+    if (pushedState) {
+        pushedState = false;
+        if (!fromPop && history.state?.tmPage) { try { history.back(); } catch (e) { /* ignore */ } }
+    }
+}
+window.addEventListener('popstate', () => { if (page && pushedState) { pushedState = false; closeManager(true); } });
+// Esc：有确认/输入弹窗时交给弹窗；否则先退出子页面/多选，再关闭管家
+document.addEventListener('keydown', e => {
+    if (!page || e.key !== 'Escape' || popupOpen()) return;
+    e.preventDefault(); e.stopImmediatePropagation();
+    if (ui.view !== 'list') ui.view = 'list';
+    else if (ui.selectMode) { ui.selectMode = false; ui.sel.clear(); }
+    else { closeManager(); return; }
+    renderAll();
+}, true);
+
 /* ---------------- 入口 ---------------- */
 function addSettingsPanel() {
     if (document.getElementById('tm-settings')) return;
@@ -381,29 +444,23 @@ function addSettingsPanel() {
     const wrap = el(`<div id="tm-settings" class="tm-ext">
   <div class="inline-drawer">
     <div class="inline-drawer-toggle inline-drawer-header"><b>${NAME}</b><div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div></div>
-    <div class="inline-drawer-content"></div>
+    <div class="inline-drawer-content">
+      <div class="tm-launch-tip">收藏、分类、搜索、多选批量管理 UI 主题</div>
+      <div id="tm-launch" class="menu_button tm-launch">${ICON.palette}<span>打开主题管家</span></div>
+    </div>
   </div></div>`);
-    wrap.querySelector('.inline-drawer-content').appendChild(makeRoot());
+    wrap.querySelector('#tm-launch').addEventListener('click', openManager);
     host.appendChild(wrap);
 }
 
-// 「UI 主题」下拉框旁边的小按钮：用酒馆标准弹窗打开同一个管家
+// 「UI 主题」下拉框旁边的 🎨 小按钮：全屏打开管家
 function addNearSelectButton() {
     if (document.getElementById('tm-open')) return;
     const sel = themeSelect();
     if (!sel || !sel.parentElement) return;
     const b = el(`<div id="tm-open" class="menu_button margin0" title="${NAME}">${ICON.palette}</div>`);
-    b.addEventListener('click', openPopup);
+    b.addEventListener('click', openManager);
     sel.parentElement.insertBefore(b, sel.nextSibling);
-}
-async function openPopup() {
-    const c = ctx();
-    const box = el('<div class="tm-pop"></div>');
-    box.appendChild(makeRoot());
-    if (c.callGenericPopup && c.POPUP_TYPE) {
-        await c.callGenericPopup(box, c.POPUP_TYPE.TEXT, '', { okButton: '关闭', allowVerticalScrolling: true, wide: false });
-    }
-    for (const r of [...mounts]) if (!r.isConnected) mounts.delete(r);
 }
 
 // 酒馆原生的保存/删除也同步过来：
@@ -447,6 +504,6 @@ function init() {
     try { const { eventSource, eventTypes: E } = ctx(); if (eventSource && E?.APP_READY) eventSource.on(E.APP_READY, tick); } catch (e) { /* ignore */ }
     let tries = 0;
     const t = setInterval(() => { tick(); if ((document.getElementById('tm-settings') && document.getElementById('tm-open') && themeNames().length) || ++tries > 60) clearInterval(t); }, 1000);
-    window.ThemeManager = { version: VERSION, open: openPopup, refresh: renderAll };
+    window.ThemeManager = { version: VERSION, open: openManager, close: closeManager, refresh: renderAll };
 }
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
