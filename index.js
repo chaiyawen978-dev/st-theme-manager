@@ -1,7 +1,7 @@
 // 主题管家 · SillyTavern 前端扩展
 // 只管酒馆「用户设置 → UI 主题」：收藏、分类、筛选、搜索、多选批量删除/收藏/移到分类、点一下套用。
 const MODULE = 'themeManager';
-const VERSION = '1.1.0';
+const VERSION = '1.2.0';
 const NAME = '主题管家';
 
 /* ---------------- 基础 ---------------- */
@@ -463,6 +463,42 @@ function addNearSelectButton() {
     sel.parentElement.insertBefore(b, sel.nextSibling);
 }
 
+// 魔棒菜单（#extensionsMenu）最底部的「主题管家」：点一下关掉魔棒菜单、打开全屏管家
+// 其他扩展之后再往菜单里加东西时，用 MutationObserver 把它挪回最后；打开菜单前也再检查一次
+function keepWandLast(menu) {
+    const b = document.getElementById('tm_wand_btn');
+    if (b && menu && menu.lastElementChild !== b) menu.appendChild(b);
+}
+function addWandButton() {
+    const menu = document.getElementById('extensionsMenu');
+    if (!menu) return;
+    // 去重：万一有多个（例如重复加载），只留一个
+    const all = document.querySelectorAll('#tm_wand_btn');
+    for (let i = 1; i < all.length; i++) all[i].remove();
+    if (!all.length) {
+        const b = el(`<div id="tm_wand_btn" class="list-group-item flex-container flexGap5 interactable" tabindex="0" title="${NAME}"><div class="fa-solid fa-palette extensionsMenuExtensionButton"></div><span>${NAME}</span></div>`);
+        // 不阻止冒泡：酒馆自己的 html 点击监听会顺带把魔棒菜单收起
+        b.addEventListener('click', () => {
+            const m = document.getElementById('extensionsMenu');
+            if (window.jQuery && m) window.jQuery(m).fadeOut(ctx()?.animation_duration ?? 125);
+            setTimeout(openManager, 0);
+        });
+        b.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); b.click(); } });
+        menu.appendChild(b);
+    }
+    keepWandLast(menu);
+    if (!menu.__tmObserved) {
+        menu.__tmObserved = true;
+        // 只看直接子节点；挪到最后之后 lastElementChild 就是自己，不会再触发挪动 → 不会死循环
+        new MutationObserver(() => keepWandLast(menu)).observe(menu, { childList: true });
+        const wand = document.getElementById('extensionsMenuButton');
+        if (wand && !wand.__tmHooked) {
+            wand.__tmHooked = true;
+            wand.addEventListener('click', () => keepWandLast(menu), true);
+        }
+    }
+}
+
 // 酒馆原生的保存/删除也同步过来：
 // · 原生删除 → 清掉这个主题的收藏/分类记录
 // · 原生「另存为」用了一个被本扩展删掉过的名字时，酒馆内部列表还留着旧项、不会补回下拉选项 → 这里补上
@@ -499,11 +535,11 @@ function watchSelect() {
 function init() {
     S();
     hookFetch();
-    const tick = () => { addSettingsPanel(); addNearSelectButton(); watchSelect(); renderAll(); };
+    const tick = () => { addSettingsPanel(); addNearSelectButton(); addWandButton(); watchSelect(); renderAll(); };
     tick();
     try { const { eventSource, eventTypes: E } = ctx(); if (eventSource && E?.APP_READY) eventSource.on(E.APP_READY, tick); } catch (e) { /* ignore */ }
     let tries = 0;
-    const t = setInterval(() => { tick(); if ((document.getElementById('tm-settings') && document.getElementById('tm-open') && themeNames().length) || ++tries > 60) clearInterval(t); }, 1000);
+    const t = setInterval(() => { tick(); if ((document.getElementById('tm-settings') && document.getElementById('tm-open') && document.getElementById('tm_wand_btn') && themeNames().length) || ++tries > 60) clearInterval(t); }, 1000);
     window.ThemeManager = { version: VERSION, open: openManager, close: closeManager, refresh: renderAll };
 }
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
