@@ -1,7 +1,7 @@
 // 主题管家 · SillyTavern 前端扩展
 // 只管酒馆「用户设置 → UI 主题」：收藏、分类、筛选、搜索、多选批量删除/收藏/移到分类、点一下套用。
 const MODULE = 'themeManager';
-const VERSION = '1.5.1';
+const VERSION = '1.5.2';
 const NAME = '主题管家';
 
 /* ---------------- 基础 ---------------- */
@@ -47,7 +47,17 @@ function themeNames() {
 function readNames() {
     const sel = themeSelect();
     if (!sel) return [];
-    return Array.from(sel.options).map(o => o.value).filter(Boolean);
+    return [...new Set(Array.from(sel.options).map(o => o.value).filter(Boolean))];
+}
+// 下拉框里同名主题只留一个（同名其实是同一个文件，多出来的只是重复的选项）
+function dedupeOptions() {
+    const sel = themeSelect(); if (!sel) return 0;
+    const seen = new Set(); let n = 0;
+    for (const o of Array.from(sel.options)) {
+        if (!o.value) continue;
+        if (seen.has(o.value)) { if (!o.selected) { o.remove(); n++; } } else seen.add(o.value);
+    }
+    return n;
 }
 function currentTheme() {
     try { const t = ctx().powerUserSettings?.theme; if (t) return t; } catch (e) { /* ignore */ }
@@ -482,11 +492,11 @@ async function importOne(theme) {
     const file = new File([JSON.stringify(theme)], theme.name + '.json', { type: 'application/json' });
     const dt = new DataTransfer(); dt.items.add(file);
     input.files = dt.files;
-    input.dispatchEvent(new Event('change', { bubbles: true }));
+    input.dispatchEvent(new Event('change', { bubbles: false }));
     // 等酒馆把它加进主题下拉框（含 @import 确认弹窗时等用户点完）
     for (let t = 0; t < 600; t++) {
         await sleep(100);
-        if (findOption(theme.name)) return true;
+        if (findOption(theme.name)) { await sleep(300); dedupeOptions(); return true; }
         if (t > 40 && !popupOpen()) break;
     }
     return !!findOption(theme.name);
@@ -517,7 +527,7 @@ async function batchImport(files) {
         for (const t of themes) {
             try { (await importOne(t)) ? done++ : failed.push(t.name); } catch (e) { console.error('[主题管家] 导入失败', t.name, e); failed.push(t.name); }
         }
-    } finally { importing = false; if (ts && origOk) ts.success = origOk; }
+    } finally { importing = false; if (ts && origOk) ts.success = origOk; dedupeOptions(); }
     // 每次导入自动新建一个分类，把这批新主题放进去
     let catName = '';
     const ok = themes.map(t => t.name).filter(n => !failed.includes(n));
@@ -575,6 +585,7 @@ const popupOpen = () => !!document.querySelector('dialog[open]');
 
 function openManager() {
     if (page && page.isConnected) return;
+    dedupeOptions();
     ui.view = 'list'; ui.selectMode = false; ui.sel.clear();
     page = makeRoot();
     document.body.appendChild(page);
@@ -707,7 +718,7 @@ function watchSelect() {
     const sel = themeSelect();
     if (!sel || sel.__tmWatched) return;
     sel.__tmWatched = true;
-    new MutationObserver(() => renderAll()).observe(sel, { childList: true });
+    new MutationObserver(() => { if (!dedupeOptions()) renderAll(); }).observe(sel, { childList: true });
     sel.addEventListener('change', () => setTimeout(renderAll, 0));
 }
 
