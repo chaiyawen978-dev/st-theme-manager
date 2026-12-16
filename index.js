@@ -1,7 +1,7 @@
 // 主题管家 · SillyTavern 前端扩展
 // 只管酒馆「用户设置 → UI 主题」：收藏、分类、筛选、搜索、多选批量删除/收藏/移到分类、点一下套用。
 const MODULE = 'themeManager';
-const VERSION = '1.5.0';
+const VERSION = '1.5.1';
 const NAME = '主题管家';
 
 /* ---------------- 基础 ---------------- */
@@ -508,7 +508,6 @@ async function batchImport(files) {
             if (!any) bad.push(f.name);
         } catch (e) { bad.push(f.name); }
     }
-    const cat = ui.tab && S().cats.some(c => c.id === ui.tab) ? ui.tab : null;
     let done = 0; const failed = [];
     toast(`开始导入 ${themes.length} 个主题…`);
     // 导入期间先静音酒馆每个主题一条的「Theme imported」提示
@@ -519,11 +518,21 @@ async function batchImport(files) {
             try { (await importOne(t)) ? done++ : failed.push(t.name); } catch (e) { console.error('[主题管家] 导入失败', t.name, e); failed.push(t.name); }
         }
     } finally { importing = false; if (ts && origOk) ts.success = origOk; }
-    if (cat) { const ok = themes.map(t => t.name).filter(n => !failed.includes(n)); if (ok.length) moveTo(ok, cat); }
+    // 每次导入自动新建一个分类，把这批新主题放进去
+    let catName = '';
+    const ok = themes.map(t => t.name).filter(n => !failed.includes(n));
+    if (ok.length) {
+        const d = new Date(); const p2 = x => String(x).padStart(2, '0');
+        const base = `新导入 ${p2(d.getMonth() + 1)}-${p2(d.getDate())} ${p2(d.getHours())}:${p2(d.getMinutes())}`;
+        const used = new Set(S().cats.map(c => c.name));
+        catName = uniqueName(base, used);
+        const c = addCat(catName);
+        if (c) { moveTo(ok, c.id); ui.tab = c.id; S().tab = c.id; }
+    }
     save();
     const all = [...bad, ...failed];
     if (all.length) toast(`导入了 ${done} 个，${all.length} 个失败：${all.slice(0, 5).join('、')}${all.length > 5 ? '…' : ''}`, done ? 'warning' : 'error');
-    else toast(`已导入 ${done} 个主题${cat ? '，已放进当前分类' : ''}`, 'success');
+    else toast(`已导入 ${done} 个主题，已放进新分类「${catName}」`, 'success');
     renderAll();
 }
 
