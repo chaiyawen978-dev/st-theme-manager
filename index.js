@@ -1,7 +1,7 @@
 // 主题管家 · SillyTavern 前端扩展
 // 只管酒馆「用户设置 → UI 主题」：收藏、分类、筛选、搜索、多选批量删除/收藏/移到分类、点一下套用。
 const MODULE = 'themeManager';
-const VERSION = '1.4.1';
+const VERSION = '1.5.0';
 const NAME = '主题管家';
 
 /* ---------------- 基础 ---------------- */
@@ -32,6 +32,8 @@ const ICON = {
     gear: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>',
     sort: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M8 20V4M4 8l4-4 4 4M16 4v16M12 16l4 4 4-4"/></svg>',
     checkSq: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="3.5" width="17" height="17" rx="4.5"/><path d="M8.3 12.2l2.6 2.6 4.8-5.3"/></svg>',
+    upload: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V4M7.5 8.5L12 4l4.5 4.5"/><path d="M4.5 14.5v3a2.5 2.5 0 0 0 2.5 2.5h10a2.5 2.5 0 0 0 2.5-2.5v-3"/></svg>',
+    trash: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 7h15M10 11v6M14 11v6M6.5 7l1 12.5h9l1-12.5M9.5 7V4.5h5V7"/></svg>',
     close: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></svg>',
     x: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>',
 };
@@ -258,6 +260,7 @@ function render(root) {
     const byNameOn = sortMode() === 'name';
     root.querySelector('.tm-sbtns').innerHTML = `
       <button type="button" class="tm-sq ${byNameOn ? 'az' : ''}" data-act="sort" title="${byNameOn ? '当前：名称 A–Z（点一下改为收藏优先）' : '当前：收藏优先（点一下改为名称 A–Z）'}" aria-label="排序">${ICON.sort}${byNameOn ? '<span class="tm-az">A</span>' : ''}</button>
+      <button type="button" class="tm-sq" data-act="import" title="批量导入主题" aria-label="批量导入主题">${ICON.upload}</button>
       <button type="button" class="tm-sq ${ui.selectMode ? 'on' : ''}" data-act="select" title="${ui.selectMode ? '退出多选' : '多选'}" aria-label="多选" aria-pressed="${ui.selectMode}">${ICON.checkSq}</button>`;
     root.querySelector('.tm-chips').innerHTML = tabsHtml();
     const inp = root.querySelector('.tm-find input');
@@ -419,6 +422,7 @@ async function onClick(e, root) {
             break;
         }
         case 'bdel': await batchDelete(); break;
+        case 'import': pickImport(); return;
         case 'addcat': {
             const inp = root.querySelector('[data-role="newcat"]');
             if (s.cats.some(c => c.name === inp.value.trim())) { toast('已经有这个分类了', 'warning'); return; }
@@ -453,6 +457,73 @@ async function onClick(e, root) {
         }
         default: return;
     }
+    renderAll();
+}
+
+/* ---------------- 批量导入 ---------------- */
+// 一次选多个 .json（一个文件里也可以是主题数组），逐个交给酒馆自己的「导入主题」处理，和手动导入完全一样
+let importing = false;
+function pickImport() {
+    if (importing) { toast('正在导入，请稍等', 'warning'); return; }
+    const inp = document.createElement('input');
+    inp.type = 'file'; inp.accept = '.json,application/json'; inp.multiple = true; inp.style.display = 'none';
+    inp.addEventListener('change', () => { const fs = [...(inp.files || [])]; inp.remove(); if (fs.length) batchImport(fs); });
+    document.body.appendChild(inp); inp.click();
+}
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+function uniqueName(base, taken) {
+    let n = String(base).trim() || '未命名主题';
+    if (!taken.has(n)) return n;
+    for (let i = 2; ; i++) { const c = `${n} (${i})`; if (!taken.has(c)) return c; }
+}
+async function importOne(theme) {
+    const input = document.getElementById('ui_preset_import_file');
+    if (!input) throw new Error('找不到酒馆的导入入口');
+    const file = new File([JSON.stringify(theme)], theme.name + '.json', { type: 'application/json' });
+    const dt = new DataTransfer(); dt.items.add(file);
+    input.files = dt.files;
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+    // 等酒馆把它加进主题下拉框（含 @import 确认弹窗时等用户点完）
+    for (let t = 0; t < 600; t++) {
+        await sleep(100);
+        if (findOption(theme.name)) return true;
+        if (t > 40 && !popupOpen()) break;
+    }
+    return !!findOption(theme.name);
+}
+async function batchImport(files) {
+    importing = true;
+    const taken = new Set(readNames());
+    const themes = []; const bad = [];
+    for (const f of files) {
+        try {
+            const j = JSON.parse(await f.text());
+            const arr = Array.isArray(j) ? j : [j];
+            let any = false;
+            for (const t of arr) {
+                if (!t || typeof t !== 'object') continue;
+                const name = uniqueName(t.name || f.name.replace(/\.json$/i, ''), taken);
+                taken.add(name); themes.push({ ...t, name }); any = true;
+            }
+            if (!any) bad.push(f.name);
+        } catch (e) { bad.push(f.name); }
+    }
+    const cat = ui.tab && S().cats.some(c => c.id === ui.tab) ? ui.tab : null;
+    let done = 0; const failed = [];
+    toast(`开始导入 ${themes.length} 个主题…`);
+    // 导入期间先静音酒馆每个主题一条的「Theme imported」提示
+    const ts = window.toastr; const origOk = ts?.success;
+    if (ts && origOk) ts.success = function (msg, title, ...r) { if (title === 'Theme imported') return; return origOk.call(this, msg, title, ...r); };
+    try {
+        for (const t of themes) {
+            try { (await importOne(t)) ? done++ : failed.push(t.name); } catch (e) { console.error('[主题管家] 导入失败', t.name, e); failed.push(t.name); }
+        }
+    } finally { importing = false; if (ts && origOk) ts.success = origOk; }
+    if (cat) { const ok = themes.map(t => t.name).filter(n => !failed.includes(n)); if (ok.length) moveTo(ok, cat); }
+    save();
+    const all = [...bad, ...failed];
+    if (all.length) toast(`导入了 ${done} 个，${all.length} 个失败：${all.slice(0, 5).join('、')}${all.length > 5 ? '…' : ''}`, done ? 'warning' : 'error');
+    else toast(`已导入 ${done} 个主题${cat ? '，已放进当前分类' : ''}`, 'success');
     renderAll();
 }
 
