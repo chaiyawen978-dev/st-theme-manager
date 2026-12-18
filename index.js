@@ -1,7 +1,7 @@
 // 主题管家 · SillyTavern 前端扩展
 // 只管酒馆「用户设置 → UI 主题」：收藏、分类、筛选、搜索、多选批量删除/收藏/移到分类、点一下套用。
 const MODULE = 'themeManager';
-const VERSION = '1.5.2';
+const VERSION = '1.6.0';
 const NAME = '主题管家';
 
 /* ---------------- 基础 ---------------- */
@@ -110,7 +110,26 @@ let memo = null; // 一次渲染内的缓存：主题名列表、有效分类 id
 function validCats() { if (memo) return memo.valid || (memo.valid = new Set(S().cats.map(c => c.id))); return new Set(S().cats.map(c => c.id)); }
 function catOf(n) { const id = S().items[n]?.cats?.[0]; return id && validCats().has(id) ? id : null; }
 // 旧数据迁移：同时在多个分类里的主题只保留第一个（有效的）分类
+const IMPORT_CAT = '新导入';
+const STAMP_CAT = /^新导入 \d{2}-\d{2} \d{2}:\d{2}( \(\d+\))?$/;
+// 以前每次导入一个「新导入 月-日 时:分」分类：全部并进同一个「新导入」
+function mergeImportCats() {
+    const s = S();
+    const olds = s.cats.filter(c => STAMP_CAT.test(c.name));
+    if (!olds.length) return false;
+    let target = s.cats.find(c => c.name === IMPORT_CAT);
+    if (!target) { target = { id: uid(), name: IMPORT_CAT }; s.cats.splice(s.cats.indexOf(olds[0]), 0, target); }
+    const ids = new Set(olds.map(c => c.id));
+    for (const k of Object.keys(s.items)) {
+        const it = s.items[k];
+        if (Array.isArray(it.cats) && it.cats.some(id => ids.has(id))) it.cats = [target.id];
+    }
+    s.cats = s.cats.filter(c => !ids.has(c.id));
+    if (ids.has(s.tab)) s.tab = target.id;
+    return true;
+}
 function migrate() {
+    const merged = mergeImportCats();
     const s = S(); const valid = new Set(s.cats.map(c => c.id)); let changed = false;
     for (const k of Object.keys(s.items)) {
         const it = s.items[k]; const before = JSON.stringify(it.cats || []);
@@ -119,7 +138,7 @@ function migrate() {
         if (JSON.stringify(it.cats) !== before) changed = true;
         prune(k);
     }
-    if (changed) save();
+    if (changed || merged) save();
 }
 function setFav(names, on) { for (const n of names) { item(n, true).fav = on; prune(n); } save(); }
 // 移到分类 = 真正移动：替换原分类；catId 为 null 时移回「未分类」
@@ -528,21 +547,17 @@ async function batchImport(files) {
             try { (await importOne(t)) ? done++ : failed.push(t.name); } catch (e) { console.error('[主题管家] 导入失败', t.name, e); failed.push(t.name); }
         }
     } finally { importing = false; if (ts && origOk) ts.success = origOk; dedupeOptions(); }
-    // 每次导入自动新建一个分类，把这批新主题放进去
+    // 新导入的主题都放进同一个「新导入」分类
     let catName = '';
     const ok = themes.map(t => t.name).filter(n => !failed.includes(n));
     if (ok.length) {
-        const d = new Date(); const p2 = x => String(x).padStart(2, '0');
-        const base = `新导入 ${p2(d.getMonth() + 1)}-${p2(d.getDate())} ${p2(d.getHours())}:${p2(d.getMinutes())}`;
-        const used = new Set(S().cats.map(c => c.name));
-        catName = uniqueName(base, used);
-        const c = addCat(catName);
-        if (c) { moveTo(ok, c.id); ui.tab = c.id; S().tab = c.id; }
+        const c = addCat(IMPORT_CAT);
+        if (c) { catName = c.name; moveTo(ok, c.id); ui.tab = c.id; S().tab = c.id; }
     }
     save();
     const all = [...bad, ...failed];
     if (all.length) toast(`导入了 ${done} 个，${all.length} 个失败：${all.slice(0, 5).join('、')}${all.length > 5 ? '…' : ''}`, done ? 'warning' : 'error');
-    else toast(`已导入 ${done} 个主题，已放进新分类「${catName}」`, 'success');
+    else toast(`已导入 ${done} 个主题，已放进分类「${catName}」`, 'success');
     renderAll();
 }
 
