@@ -1,7 +1,7 @@
 // 主题管家 · SillyTavern 前端扩展
 // 只管酒馆「用户设置 → UI 主题」：收藏、分类、筛选、搜索、多选批量删除/收藏/移到分类、点一下套用。
 const MODULE = 'themeManager';
-const VERSION = '1.6.0';
+const VERSION = '1.7.0';
 const NAME = '主题管家';
 
 /* ---------------- 基础 ---------------- */
@@ -93,6 +93,7 @@ async function deleteThemeFile(name) {
 function forget(name) {
     const s = S();
     if (s.items[name]) { delete s.items[name]; save(); }
+    if (Array.isArray(s.known) && s.known.includes(name)) { s.known = s.known.filter(x => x !== name); save(); }
     ui.sel.delete(name);
 }
 
@@ -143,7 +144,7 @@ function migrate() {
 function setFav(names, on) { for (const n of names) { item(n, true).fav = on; prune(n); } save(); }
 // 移到分类 = 真正移动：替换原分类；catId 为 null 时移回「未分类」
 function moveTo(names, catId) {
-    for (const n of names) { const it = item(n, true); it.cats = catId ? [catId] : []; prune(n); }
+    for (const n of names) { const it = item(n, true); it.cats = catId ? [catId] : []; it.fav = false; prune(n); }
     save();
 }
 
@@ -171,9 +172,10 @@ function visibleNames() {
     const s = S();
     let list = themeNames();
     const tab = curTab();
+    // 1.7.0：收藏和其他分类分开——收藏了的只在「收藏」（和「全部」）里，不再留在「新导入」/「未分类」/原分类里
     if (tab === 'fav') list = list.filter(isFav);
-    else if (tab === 'none') list = list.filter(n => !catOf(n));
-    else if (tab !== 'all') list = list.filter(n => catOf(n) === tab);
+    else if (tab === 'none') list = list.filter(n => !isFav(n) && !catOf(n));
+    else if (tab !== 'all') list = list.filter(n => !isFav(n) && catOf(n) === tab);
     const q = ui.q.trim().toLowerCase();
     if (q) list = list.filter(n => n.toLowerCase().includes(q));
     // 排序：收藏优先（默认，其余保持酒馆原顺序）/ 名称 A–Z
@@ -184,7 +186,7 @@ function visibleNames() {
 /* ---------------- 渲染 ---------------- */
 function catCounts(all) {
     const c = { none: 0 };
-    for (const n of all) { const id = catOf(n); if (id) c[id] = (c[id] || 0) + 1; else c.none++; }
+    for (const n of all) { if (isFav(n)) continue; const id = catOf(n); if (id) c[id] = (c[id] || 0) + 1; else c.none++; }
     return c;
 }
 function tabsHtml() {
@@ -426,7 +428,7 @@ async function onClick(e, root) {
             else if (name !== currentTheme()) { applyTheme(name); return; }
             else return;
             break;
-        case 'fav': e.stopPropagation(); setFav([name], !isFav(name)); break;
+        case 'fav': { e.stopPropagation(); const on = !isFav(name); setFav([name], on); if (curTab() !== 'all' && curTab() !== 'fav') toast(on ? '已移到「收藏」' : '已取消收藏', 'success'); else if (curTab() === 'fav' && !on) { const id = catOf(name); toast('已取消收藏，回到「' + (id ? S().cats.find(c => c.id === id)?.name : '未分类') + '」', 'success'); } break; }
         case 'all': {
             const names = visibleNames();
             if (names.length && names.every(n => ui.sel.has(n))) names.forEach(n => ui.sel.delete(n));
@@ -546,7 +548,7 @@ async function batchImport(files) {
         for (const t of themes) {
             try { (await importOne(t)) ? done++ : failed.push(t.name); } catch (e) { console.error('[主题管家] 导入失败', t.name, e); failed.push(t.name); }
         }
-    } finally { importing = false; if (ts && origOk) ts.success = origOk; dedupeOptions(); }
+    } finally { importing = false; if (ts && origOk) ts.success = origOk; dedupeOptions(); const s0 = S(); if (Array.isArray(s0.known)) { const k = new Set(s0.known); s0.known = s0.known.concat(readNames().filter(n => !k.has(n))); } }
     // 新导入的主题都放进同一个「新导入」分类
     let catName = '';
     const ok = themes.map(t => t.name).filter(n => !failed.includes(n));
@@ -718,6 +720,11 @@ function hookFetch() {
             if (res.ok && /\/api\/themes\/(save|delete)$/.test(url.split('?')[0]) && init && typeof init.body === 'string') {
                 const name = JSON.parse(init.body)?.name;
                 if (name && url.includes('/delete')) { forget(name); setTimeout(renderAll, 0); }
+                if (name && url.includes('/save') && !importing && Date.now() < nativeImportUntil) {
+                    // 导入只会保存一次：这一次算导入，之后同窗口里的「另存为」不再算
+                    nativeImportUntil = 0;
+                    setTimeout(() => { syncKnown(false); toImportCat([name]); renderAll(); }, 0);
+                }
                 if (name && url.includes('/save') && themeSelect() && !findOption(name)) {
                     const o = document.createElement('option'); o.value = name; o.innerText = name;
                     themeSelect().appendChild(o);
@@ -729,11 +736,52 @@ function hookFetch() {
     };
 }
 
+/* 1.7.0：在酒馆原生「用户设置 → UI 主题 → 导入」导入的主题也放进「新导入」
+   · 点原生导入按钮选完文件后那一次保存（8 秒内，有确认弹窗时等你点完）：新出现的主题名，以及被保存的主题（同名覆盖），都移进「新导入」
+   · 管家没在运行时多出来的主题（比如别的方式导进来的），下次打开酒馆时也放进「新导入」
+   · 原生「另存为」新建的主题不算导入，照旧在「未分类」 */
+let nativeImportUntil = 0;
+function toImportCat(names) {
+    names = names.filter(Boolean); if (!names.length) return;
+    const c = addCat(IMPORT_CAT); if (!c) return;
+    moveTo(names, c.id);
+    // 导入完直接停到「新导入」，不然还停在原来的标签上，看着像没导进来
+    ui.tab = c.id; S().tab = c.id; save();
+}
+function syncKnown(first) {
+    const s = S(); const names = readNames();
+    if (!names.length) return;
+    if (!Array.isArray(s.known)) { s.known = names; save(); return; }
+    const k = new Set(s.known);
+    const fresh = names.filter(n => !k.has(n));
+    if (!fresh.length) return;
+    s.known = s.known.concat(fresh);
+    if (!importing && (first || Date.now() < nativeImportUntil)) {
+        if (!first) nativeImportUntil = 0;
+        toImportCat(fresh);
+        toast(`原生导入的 ${fresh.length} 个主题已放进「${IMPORT_CAT}」`, 'success');
+    }
+    save();
+}
+function watchNativeImport() {
+    const inp = document.getElementById('ui_preset_import_file');
+    if (!inp || inp.__tmWatched) return;
+    inp.__tmWatched = true;
+    // 酒馆导入失败（比如同名已存在）会弹「Failed to import UI theme」：这时马上关窗口，免得接下来的另存为被当成导入
+    try { const ts = window.toastr; if (ts && ts.error && !ts.__tmErr) { const o = ts.error; ts.error = function (m, title, ...r) { if (title === 'Failed to import UI theme') nativeImportUntil = 0; return o.call(this, m, title, ...r); }; ts.__tmErr = true; } } catch (e) { /* ignore */ }
+    // 只认选完文件后 8 秒内的那一次保存；酒馆弹 @import 确认框时，框开着就一直等
+    inp.addEventListener('change', () => {
+        if (importing || !inp.files || !inp.files.length) return;
+        nativeImportUntil = Date.now() + 8000;
+        let n = 0; const t = setInterval(() => { if (!nativeImportUntil || ++n > 600) return clearInterval(t); if (popupOpen()) nativeImportUntil = Date.now() + 3000; }, 200);
+    }, true);
+}
+
 function watchSelect() {
     const sel = themeSelect();
     if (!sel || sel.__tmWatched) return;
     sel.__tmWatched = true;
-    new MutationObserver(() => { if (!dedupeOptions()) renderAll(); }).observe(sel, { childList: true });
+    new MutationObserver(() => { syncKnown(false); if (!dedupeOptions()) renderAll(); }).observe(sel, { childList: true });
     sel.addEventListener('change', () => setTimeout(renderAll, 0));
 }
 
@@ -741,7 +789,8 @@ function init() {
     S();
     migrate();
     hookFetch();
-    const tick = () => { addSettingsPanel(); addNearSelectButton(); addWandButton(); watchSelect(); renderAll(); };
+    let firstSync = false;
+    const tick = () => { addSettingsPanel(); addNearSelectButton(); addWandButton(); watchSelect(); watchNativeImport(); if (!firstSync && readNames().length) { firstSync = true; syncKnown(true); } renderAll(); };
     tick();
     try { const { eventSource, eventTypes: E } = ctx(); if (eventSource && E?.APP_READY) eventSource.on(E.APP_READY, tick); } catch (e) { /* ignore */ }
     let tries = 0;
